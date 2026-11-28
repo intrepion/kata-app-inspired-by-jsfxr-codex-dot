@@ -69,3 +69,7 @@ Check the latest Pages workflow run to verify the currently published commit.
 The preset → tweak → preview → export workflow was researched at [sfxr.me](https://sfxr.me/) and the [jsfxr repository](https://github.com/chr15m/jsfxr). The reference project identifies its license as the [Unlicense](https://github.com/chr15m/jsfxr/blob/master/UNLICENSE). Thanks to DrPetter, Eric Fredricksen, and Chris McCormick for the sfxr/jsfxr tradition.
 
 This is an independent implementation, not a fork, port, or claim of sound-for-sound compatibility. No jsfxr source, design assets, or audio samples were copied. Original project code and UI assets are provided under the [MIT License](LICENSE). The app imposes no additional restrictions on sound files you generate. It is not affiliated with or endorsed by the jsfxr maintainers.
+
+## TypeScript source
+
+Run `npm ci`, `npm run typecheck` and `npm run compile`. Commit the authored TypeScript and generated JavaScript. `npm run build` copies only the runnable static assets to `dist/`.
