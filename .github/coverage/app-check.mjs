@@ -69,4 +69,23 @@ test('variation, reset and grouped range history maintain a playable session',as
  const settings=e('settings-file');settings.files=[];await settings.dispatch('change');
  e('filename').value='???';e('filename').dispatch('input');await u.capture(()=>e('download-settings').click());A.equal(u.dl[0][0],'kata-sound.json');
 });
+test('keyboard ignores modifier shortcuts and grouped edits retain a bounded undo history',async()=>{
+ const u=await boot(),{e}=u;
+ const k=o=>u.docEvent('keydown',{code:'Space',...o});
+ k({code:'KeyA'});k({metaKey:true});k({altKey:true});
+ A.notEqual(e('signal-state').textContent,'PLAYING');
+ const r=e('frequency');const initial=Number(r.value);
+ r.value=String(initial);r.dispatch('input');r.dispatch('change');
+ A.equal(e('undo').disabled,true);
+ for(let i=1;i<=41;i++){
+   r.value=String(initial+i);r.dispatch('input');r.dispatch('change');
+ }
+ for(let i=0;i<40;i++)e('undo').click();
+ A.equal(u.state().params.frequency,initial+1);
+ A.equal(e('undo').disabled,true);
+ e('auto-preview').checked=false;e('auto-preview').dispatch('change');
+ A.match(e('status').textContent,/Auto-preview is off/);
+ u.docEvent('visibilitychange',{});
+});
+
 after(()=>fs.writeFileSync('stage/ui.json',JSON.stringify(globalThis.__coverage__??{})));

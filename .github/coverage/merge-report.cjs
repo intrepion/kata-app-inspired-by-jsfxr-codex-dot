@@ -8,6 +8,13 @@ function merge(data){for(const [f,entry] of Object.entries(data))for(const k of 
  for(const f of ['index.html','styles.css','favicon.svg'])fs.copyFileSync(f,'stage/'+f);
  const child=cp.fork('server.mjs',[],{cwd:'stage',execArgv:['--require','./server-preload.cjs'],stdio:['ignore','ignore','inherit','ipc'],env:{...process.env,PORT:'0'}});
  const wait=()=>new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('preview timeout')),5000);child.once('message',v=>{clearTimeout(timer);resolve(v)})});
- try{const port=await wait();for(const [path,local] of [['/','index.html'],['/styles.css','styles.css'],['/src/app.js','src/app.js'],['/favicon.svg','favicon.svg']]){const r=await fetch('http://127.0.0.1:'+port+path);A.equal(r.status,200);A.deepEqual(Buffer.from(await r.arrayBuffer()),fs.readFileSync('stage/'+local));}const got=wait();child.send('coverage');merge(await got);}finally{child.kill();}
+ try{const port=await wait();for(const [path,local] of [['/','index.html'],['/styles.css','styles.css'],['/src/app.js','src/app.js'],['/favicon.svg','favicon.svg']]){const r=await fetch('http://127.0.0.1:'+port+path);A.equal(r.status,200);A.deepEqual(Buffer.from(await r.arrayBuffer()),fs.readFileSync('stage/'+local));}const base='http://127.0.0.1:'+port;
+ const head=await fetch(base+'/',{method:'HEAD'});
+ A.equal(head.status,200);A.match(head.headers.get('content-type'),/text\/html/);A.equal(await head.text(),'');
+ const post=await fetch(base+'/',{method:'POST'});
+ A.equal(post.status,405);A.equal(post.headers.get('allow'),'GET, HEAD');
+ const missing=await fetch(base+'/missing-sound.wav');
+ A.equal(missing.status,404);A.equal(await missing.text(),'Not found');
+ const got=wait();child.send('coverage');merge(await got);}finally{child.kill();}
  const rep={scope:cov.files(),total:cov.getCoverageSummary().toJSON(),files:Object.fromEntries(cov.files().map(n=>[n,cov.fileCoverageFor(n).toSummary().toJSON()]))};fs.writeFileSync('stage/report.json',JSON.stringify(rep,null,2)+'\n');console.log(rep.total.lines,rep.total.statements,rep.total.branches);
 })().catch(e=>{console.error(e);process.exitCode=1});
