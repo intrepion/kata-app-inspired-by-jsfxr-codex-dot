@@ -119,3 +119,10 @@ test('oversized otherwise valid settings are rejected before parsing', () => {
   assert.throws(() => parseSettings(valid.padEnd(16385, ' ')), /smaller than 16 KB/);
   assert.throws(() => parseSettings(valid.padEnd(1024 * 1024, ' ')), /smaller than 16 KB/);
 });
+
+test('default generator parameters are deterministic and explicitly reproducible',()=>{
+ const defaults=normalizeParams();
+ assert.deepEqual(normalizeParams({}),defaults);
+ assert.deepEqual(randomizeParams(),randomizeParams(defaults.seed));
+ assert.deepEqual(mutateParams(defaults),mutateParams(defaults,defaults.seed));
+});
