@@ -1,7 +1,7 @@
 import A from 'node:assert/strict';import fs from 'node:fs';import {test,after} from 'node:test';import {resolveObjectURL} from 'node:buffer';
 const html=fs.readFileSync('index.html','utf8'),key='kata-sound-lab.v1';let seq=0;
 async function boot(disk=new Map(),blocked=false){
- const dl=[],draw=[],listeners=new Map(),win=new Map();
+ const dl=[],draw=[],listeners=new Map(),win=new Map();let resize;
  function node(tag,attr=''){
   const events=new Map(),flags={},dataset={},cls=new Set();
   const e={id:attr.match(/\bid="([^"]*)"/)?.[1],tagName:tag.toUpperCase(),type:attr.match(/\btype="([^"]*)"/)?.[1],name:attr.match(/\bname="([^"]*)"/)?.[1],value:attr.match(/\bvalue="([^"]*)"/)?.[1]??'',
@@ -16,12 +16,12 @@ async function boot(disk=new Map(),blocked=false){
  const roots=[...html.matchAll(/<(\w+)\b([^>]*)>/g)].map(([,t,a])=>node(t,a));const walk=e=>[e,...e.children.flatMap(walk)];
  function fits(q,e){if(q.startsWith('.'))return e.className===q.slice(1);if(q.startsWith('input'))return e.tagName==='INPUT'&&[...q.matchAll(/\[(\w+)=["']?([^\]"']+)["']?\]/g)].every(([,k,v])=>e[k]===v);return e.tagName.toLowerCase()===q;}
  const all=()=>roots.flatMap(walk),e=id=>all().find(x=>x.id===id);
- Object.assign(globalThis,{window:{addEventListener:(k,f)=>win.set(k,f)},devicePixelRatio:1,ResizeObserver:class{observe(){}},cancelAnimationFrame(){},requestAnimationFrame:()=>1,
+ Object.assign(globalThis,{window:{addEventListener:(k,f)=>win.set(k,f)},devicePixelRatio:1,ResizeObserver:class{constructor(f){resize=f;}observe(){}},cancelAnimationFrame(){},requestAnimationFrame:()=>1,
    document:{body:node('body'),getElementById:e,createElement:node,querySelector:s=>all().find(n=>fits(s,n)),querySelectorAll:s=>all().filter(n=>fits(s,n)),addEventListener:(k,f)=>listeners.set(k,f)},
    localStorage:{getItem:k=>disk.get(k)??null,setItem(k,v){if(blocked)throw Error('blocked');disk.set(k,v)}}});
  await import('./stage/src/app.js?ui='+(++seq));
  function capture(fn){const t=setTimeout;globalThis.setTimeout=(f,ms)=>{if(ms<1000)return t(f,ms)};return Promise.resolve().then(fn).finally(()=>globalThis.setTimeout=t);}
- return {e,dl,draw,disk,capture,state:()=>JSON.parse(disk.get(key)),docEvent:(k,o)=>listeners.get(k)({target:document.body,preventDefault(){},...o}),win};
+ return {e,dl,draw,disk,capture,resize,state:()=>JSON.parse(disk.get(key)),docEvent:(k,o)=>listeners.get(k)({target:document.body,preventDefault(){},...o}),win};
 }
 test('presets, noise, numeric edits, history and WAV/settings exports use active real synth state',async()=>{
  const u=await boot(),{e}=u;A.match(e('sound-title').textContent,/Coin/);A.ok(u.draw.includes('stroke'));e('presets').children[1].click();A.match(e('sound-title').textContent,/Laser/);
@@ -88,4 +88,58 @@ test('keyboard ignores modifier shortcuts and grouped edits retain a bounded und
  u.docEvent('visibilitychange',{});
 });
 
+test('saved preset metadata defaults, seed editing and missing canvas preserve the project',async t=>{
+ const first=await boot(),{e}=first;
+ e('presets').children[1].click();
+ const saved=JSON.parse(first.disk.get(key));
+ delete saved.name;delete saved.title;
+ first.disk.set(key,JSON.stringify(saved));
+ const u=await boot(first.disk);
+ A.equal(u.e('sound-title').textContent,'Saved sound');
+ A.equal(u.e('filename').value,'my-sound');
+ u.e('reset').click();A.match(u.e('sound-title').textContent,/Laser/);
+ u.e('presets').children[0].click();A.equal(u.e('filename').value,'coin-pickup');
+ u.e('seed').value='123';
+ u.e('seed').dispatch('change');A.equal(u.state().params.seed,123);
+ const before=u.state(),canvas=u.e('waveform'),gc=canvas.getContext;
+ globalThis.devicePixelRatio=undefined;canvas.getContext=()=>null;
+ u.resize();A.deepEqual(u.state(),before);
+ canvas.getContext=gc;u.resize();A.ok(u.draw.includes('stroke'));
+ t.mock.method(Math,'random',()=>.5);
+ const crypto=Object.getOwnPropertyDescriptor(globalThis,'crypto');
+ Object.defineProperty(globalThis,'crypto',{value:undefined,configurable:true});
+ try{u.e('randomize').click();A.equal(u.state().params.seed,2147483648);}
+ finally{if(crypto)Object.defineProperty(globalThis,'crypto',crypto);else delete globalThis.crypto;}
+});
+
+test('canceling a pending audio start and suspended audio do not resurrect preview',async()=>{
+ const u=await boot(),{e}=u;let context,resume,frame,source,starts=0;
+ window.AudioContext=class{
+  constructor(){context=this;this.currentTime=0;this.state='suspended';this.destination={};}
+  resume(){return new Promise(resolve=>{resume=state=>{this.state=state;resolve();};});}
+  createBuffer(_channels,length,rate){return {duration:length/rate,copyToChannel(){}}}
+  createGain(){return {connect(){},disconnect(){},gain:{cancelScheduledValues(){},setValueAtTime(){},linearRampToValueAtTime(){},setTargetAtTime(){}}}}
+  createBufferSource(){return source={connect(){},disconnect(){},start(){starts++;},stop(){}};}
+ };
+ globalThis.requestAnimationFrame=callback=>{frame=callback;return 1;};
+ let run=e('play').click();u.win.get('pagehide')();resume('running');await run;
+ A.equal(starts,0);A.equal(e('signal-state').textContent,'READY');
+ context.state='suspended';run=e('play').click();resume('suspended');await run;
+ A.match(e('status').textContent,/Audio is paused/);
+ context.resume=async()=>{throw new Error();};
+ await e('play').click();A.match(e('status').textContent,/Audio preview could not start/);
+ context.state='running';await e('play').click();A.equal(starts,1);
+ const lateFrame=frame,lateEnd=source.onended;
+ const freq=e('frequency');freq.value='320';freq.dispatch('input');freq.dispatch('change');
+ A.equal(e('signal-state').textContent,'READY');
+ await e('play').click();A.equal(starts,2);
+ lateEnd();A.equal(e('signal-state').textContent,'PLAYING');
+ const before=u.draw.length;lateFrame();A.equal(u.draw.length,before);
+ u.docEvent('keydown',{code:'Space'});A.equal(e('signal-state').textContent,'READY');
+ e('auto-preview').checked=true;e('auto-preview').dispatch('change');
+ freq.value='330';freq.dispatch('input');freq.dispatch('change');
+ await new Promise(resolve=>setTimeout(resolve,170));
+ A.equal(starts,3);A.equal(e('signal-state').textContent,'PLAYING');
+ u.win.get('pagehide')();
+});
 after(()=>fs.writeFileSync('stage/ui.json',JSON.stringify(globalThis.__coverage__??{})));
